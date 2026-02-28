@@ -78,7 +78,45 @@
       display: flex;
       align-items: center;
       gap: 14px;
-      transition: border-color 0.2s, background 0.2s;
+      transition: border-color 0.2s, background 0.2s, transform 0.2s, box-shadow 0.2s;
+      position: relative;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .currency-card.dragging {
+      opacity: 0.9;
+      transform: scale(1.03);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+      z-index: 100;
+      border-color: var(--accent);
+    }
+
+    .currency-card.drag-over {
+      border-color: var(--accent);
+      border-style: dashed;
+    }
+
+    .drag-handle {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 8px 4px;
+      cursor: grab;
+      touch-action: none;
+      flex-shrink: 0;
+    }
+
+    .drag-handle span {
+      display: block;
+      width: 16px;
+      height: 2px;
+      background: #475569;
+      border-radius: 1px;
+    }
+
+    .drag-handle:active span {
+      background: var(--accent);
     }
 
     .currency-card.active {
@@ -109,6 +147,9 @@
       font-size: 12px;
       color: var(--text-dim);
       margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .currency-input-wrap {
@@ -199,23 +240,50 @@
     let rates = { ...FALLBACK_RATES };
     let activeCode = null;
     let activeValue = null;
+    let currencyOrder = CURRENCIES.map(c => c.code);
+
+    // Load saved order from localStorage
+    const savedOrder = localStorage.getItem('currencyOrder');
+    if (savedOrder) {
+      try {
+        const parsed = JSON.parse(savedOrder);
+        // Validate that it contains the same codes
+        if (parsed.length === currencyOrder.length && parsed.every(c => currencyOrder.includes(c))) {
+          currencyOrder = parsed;
+        }
+      } catch (e) {}
+    }
+
+    function getCurrency(code) {
+      return CURRENCIES.find(c => c.code === code);
+    }
 
     function formatNumber(value, code) {
       if (value === null || value === undefined || isNaN(value)) return '';
-      // No decimals for VND and KRW (they're whole-number currencies)
       if (code === 'VND' || code === 'KRW') {
         return Math.round(value).toLocaleString('en-US', { maximumFractionDigits: 0 });
       }
-      // For amounts that are basically whole numbers, show fewer decimals
       if (value >= 100) {
         return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       }
       return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     }
 
+    function formatWhileTyping(str) {
+      if (!str) return '';
+      // Strip everything except digits and decimal point
+      let raw = str.replace(/[^0-9.]/g, '');
+      // Only allow one decimal point
+      const parts = raw.split('.');
+      if (parts.length > 2) raw = parts[0] + '.' + parts.slice(1).join('');
+      const [intPart, decPart] = raw.split('.');
+      // Add commas to integer part
+      const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      return decPart !== undefined ? withCommas + '.' + decPart : withCommas;
+    }
+
     function parseInput(str) {
       if (!str) return NaN;
-      // Remove commas and whitespace
       return parseFloat(str.replace(/,/g, '').trim());
     }
 
@@ -229,32 +297,130 @@
       activeCode = sourceCode;
       activeValue = sourceValue;
 
-      CURRENCIES.forEach(c => {
-        const input = document.getElementById(`input-${c.code}`);
+      currencyOrder.forEach(code => {
+        const input = document.getElementById(`input-${code}`);
+        if (!input) return;
         const card = input.closest('.currency-card');
 
-        if (c.code === sourceCode) {
+        if (code === sourceCode) {
           card.classList.add('active');
         } else {
           card.classList.remove('active');
           if (isNaN(sourceValue) || sourceValue === 0) {
             input.value = '';
           } else {
-            const converted = convert(sourceValue, sourceCode, c.code);
-            input.value = formatNumber(converted, c.code);
+            const converted = convert(sourceValue, sourceCode, code);
+            input.value = formatNumber(converted, code);
           }
         }
       });
+    }
+
+    // --- Drag and drop ---
+    let dragState = null;
+
+    function initDrag(handle, card, code) {
+      let startY, startTop, cardHeight, listEl, cards, startIndex;
+
+      function onStart(e) {
+        e.preventDefault();
+        const touch = e.touches ? e.touches[0] : e;
+        listEl = document.getElementById('currencyList');
+        cards = [...listEl.querySelectorAll('.currency-card')];
+        startIndex = cards.indexOf(card);
+        cardHeight = card.offsetHeight + 8; // include gap
+        startY = touch.clientY;
+        startTop = 0;
+
+        card.classList.add('dragging');
+        card.style.position = 'relative';
+        card.style.top = '0px';
+        card.style.zIndex = '100';
+
+        dragState = { code, startIndex, currentIndex: startIndex };
+
+        document.addEventListener('touchmove', onMove, { passive: false });
+        document.addEventListener('touchend', onEnd);
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onEnd);
+      }
+
+      function onMove(e) {
+        e.preventDefault();
+        const touch = e.touches ? e.touches[0] : e;
+        const dy = touch.clientY - startY;
+        card.style.top = dy + 'px';
+
+        // Determine which slot we're over
+        const newIndex = Math.max(0, Math.min(
+          currencyOrder.length - 1,
+          dragState.startIndex + Math.round(dy / cardHeight)
+        ));
+
+        if (newIndex !== dragState.currentIndex) {
+          dragState.currentIndex = newIndex;
+          // Rearrange other cards visually
+          const cards = [...listEl.querySelectorAll('.currency-card')];
+          cards.forEach((c, i) => {
+            if (c === card) return;
+            if (i >= Math.min(dragState.startIndex, newIndex) &&
+                i <= Math.max(dragState.startIndex, newIndex)) {
+              const shift = newIndex > dragState.startIndex ? -cardHeight : cardHeight;
+              c.style.transform = `translateY(${shift}px)`;
+              c.style.transition = 'transform 0.2s';
+            } else {
+              c.style.transform = '';
+              c.style.transition = 'transform 0.2s';
+            }
+          });
+        }
+      }
+
+      function onEnd() {
+        document.removeEventListener('touchmove', onMove);
+        document.removeEventListener('touchend', onEnd);
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onEnd);
+
+        card.classList.remove('dragging');
+        card.style.position = '';
+        card.style.top = '';
+        card.style.zIndex = '';
+
+        // Reset transforms on all cards
+        const cards = [...listEl.querySelectorAll('.currency-card')];
+        cards.forEach(c => { c.style.transform = ''; c.style.transition = ''; });
+
+        // Apply the reorder
+        if (dragState.currentIndex !== dragState.startIndex) {
+          const [moved] = currencyOrder.splice(dragState.startIndex, 1);
+          currencyOrder.splice(dragState.currentIndex, 0, moved);
+          localStorage.setItem('currencyOrder', JSON.stringify(currencyOrder));
+          buildUI();
+          // Re-apply conversion
+          if (activeCode && !isNaN(activeValue)) {
+            updateAll(activeCode, activeValue);
+          }
+        }
+
+        dragState = null;
+      }
+
+      handle.addEventListener('touchstart', onStart, { passive: false });
+      handle.addEventListener('mousedown', onStart);
     }
 
     function buildUI() {
       const list = document.getElementById('currencyList');
       list.innerHTML = '';
 
-      CURRENCIES.forEach(c => {
+      currencyOrder.forEach(code => {
+        const c = getCurrency(code);
         const card = document.createElement('div');
         card.className = 'currency-card';
+        card.dataset.code = code;
         card.innerHTML = `
+          <div class="drag-handle"><span></span><span></span><span></span></div>
           <div class="currency-flag">${c.flag}</div>
           <div class="currency-info">
             <div class="currency-code">${c.code}</div>
@@ -274,17 +440,28 @@
         list.appendChild(card);
 
         const input = card.querySelector('input');
+        const handle = card.querySelector('.drag-handle');
 
+        // Live comma formatting while typing
         input.addEventListener('input', () => {
-          const val = parseInput(input.value);
+          const cursorPos = input.selectionStart;
+          const oldVal = input.value;
+          const commasBefore = (oldVal.slice(0, cursorPos).match(/,/g) || []).length;
+
+          const formatted = formatWhileTyping(oldVal);
+          input.value = formatted;
+
+          // Adjust cursor position based on commas added/removed
+          const commasAfter = (formatted.slice(0, cursorPos).match(/,/g) || []).length;
+          const newPos = cursorPos + (commasAfter - commasBefore);
+          input.setSelectionRange(newPos, newPos);
+
+          const val = parseInput(formatted);
           updateAll(c.code, val);
-          // Keep the source input's raw text so user can type freely
-          input.value = input.value;
         });
 
         input.addEventListener('focus', () => {
           card.classList.add('active');
-          // Select all text on focus for easy replacement
           setTimeout(() => input.select(), 0);
         });
 
@@ -292,11 +469,12 @@
           if (activeCode !== c.code) {
             card.classList.remove('active');
           }
-          // Format the source input on blur
           if (activeCode === c.code && !isNaN(activeValue) && activeValue > 0) {
             input.value = formatNumber(activeValue, c.code);
           }
         });
+
+        initDrag(handle, card, code);
       });
     }
 
@@ -322,11 +500,9 @@
           info.textContent = `Rates: ${formatted}`;
           errorDiv.innerHTML = '';
 
-          // Cache rates
           localStorage.setItem('cachedRates', JSON.stringify(rates));
           localStorage.setItem('cachedRatesDate', info.textContent);
 
-          // Re-convert if there's an active value
           if (activeCode && !isNaN(activeValue)) {
             updateAll(activeCode, activeValue);
           }
@@ -334,7 +510,6 @@
           throw new Error('Bad response');
         }
       } catch (e) {
-        // Try loading cached rates
         const cached = localStorage.getItem('cachedRates');
         if (cached) {
           rates = JSON.parse(cached);
