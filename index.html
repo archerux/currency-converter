@@ -302,10 +302,7 @@
         if (!input) return;
         const card = input.closest('.currency-card');
 
-        if (code === sourceCode) {
-          card.classList.add('active');
-        } else {
-          card.classList.remove('active');
+        if (code !== sourceCode) {
           if (isNaN(sourceValue) || sourceValue === 0) {
             input.value = '';
           } else {
@@ -397,9 +394,13 @@
           currencyOrder.splice(dragState.currentIndex, 0, moved);
           localStorage.setItem('currencyOrder', JSON.stringify(currencyOrder));
           buildUI();
-          // Re-apply conversion
+          // Re-apply conversion and restore source input value
           if (activeCode && !isNaN(activeValue)) {
             updateAll(activeCode, activeValue);
+            const sourceInput = document.getElementById(`input-${activeCode}`);
+            if (sourceInput) {
+              sourceInput.value = formatNumber(activeValue, activeCode);
+            }
           }
         }
 
@@ -466,9 +467,7 @@
         });
 
         input.addEventListener('blur', () => {
-          if (activeCode !== c.code) {
-            card.classList.remove('active');
-          }
+          card.classList.remove('active');
           if (activeCode === c.code && !isNaN(activeValue) && activeValue > 0) {
             input.value = formatNumber(activeValue, c.code);
           }
