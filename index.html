@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0f172a">
+  <title>Currency Converter</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-hover: #273548;
+      --border: #334155;
+      --text: #f1f5f9;
+      --text-dim: #94a3b8;
+      --accent: #38bdf8;
+      --accent-dim: rgba(56, 189, 248, 0.1);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 0 16px;
+      padding-bottom: env(safe-area-inset-bottom, 20px);
+    }
+
+    header {
+      padding: 20px 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    header h1 {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+    }
+
+    .rate-info {
+      font-size: 11px;
+      color: var(--text-dim);
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      transition: background 0.2s;
+    }
+
+    .rate-info:active {
+      background: var(--surface);
+    }
+
+    .currency-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-bottom: 20px;
+    }
+
+    .currency-card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .currency-card.active {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    .currency-flag {
+      font-size: 28px;
+      line-height: 1;
+      flex-shrink: 0;
+      width: 36px;
+      text-align: center;
+    }
+
+    .currency-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .currency-code {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    .currency-name {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-top: 1px;
+    }
+
+    .currency-input-wrap {
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    .currency-input-wrap input {
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-size: 20px;
+      font-weight: 500;
+      font-family: inherit;
+      text-align: right;
+      width: 140px;
+      outline: none;
+      letter-spacing: -0.3px;
+    }
+
+    .currency-input-wrap input::placeholder {
+      color: #475569;
+    }
+
+    .currency-input-wrap input::-webkit-outer-spin-button,
+    .currency-input-wrap input::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+
+    .currency-symbol {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+
+    .loading-banner {
+      text-align: center;
+      padding: 10px;
+      font-size: 13px;
+      color: var(--text-dim);
+    }
+
+    .error-banner {
+      text-align: center;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #fbbf24;
+      background: rgba(251, 191, 36, 0.1);
+      border-radius: 8px;
+      margin-bottom: 8px;
+    }
+
+    @media (max-width: 380px) {
+      .currency-input-wrap input {
+        width: 110px;
+        font-size: 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Currency Converter</h1>
+      <div class="rate-info" id="rateInfo" onclick="fetchRates()">Loading rates...</div>
+    </header>
+    <div id="error"></div>
+    <div class="currency-list" id="currencyList"></div>
+  </div>
+
+  <script>
+    const CURRENCIES = [
+      { code: 'USD', name: 'US Dollar', flag: '🇺🇸', symbol: '$' },
+      { code: 'TWD', name: 'New Taiwan Dollar', flag: '🇹🇼', symbol: 'NT$' },
+      { code: 'HKD', name: 'Hong Kong Dollar', flag: '🇭🇰', symbol: 'HK$' },
+      { code: 'THB', name: 'Thai Baht', flag: '🇹🇭', symbol: '฿' },
+      { code: 'VND', name: 'Vietnamese Dong', flag: '🇻🇳', symbol: '₫' },
+      { code: 'KRW', name: 'Korean Won', flag: '🇰🇷', symbol: '₩' },
+      { code: 'CNY', name: 'Chinese Yuan', flag: '🇨🇳', symbol: '¥' },
+    ];
+
+    // Fallback rates (USD base) — used if API is unavailable
+    const FALLBACK_RATES = {
+      USD: 1, TWD: 32.5, HKD: 7.82, THB: 35.5, VND: 25450, KRW: 1380, CNY: 7.25
+    };
+
+    let rates = { ...FALLBACK_RATES };
+    let activeCode = null;
+    let activeValue = null;
+
+    function formatNumber(value, code) {
+      if (value === null || value === undefined || isNaN(value)) return '';
+      // No decimals for VND and KRW (they're whole-number currencies)
+      if (code === 'VND' || code === 'KRW') {
+        return Math.round(value).toLocaleString('en-US', { maximumFractionDigits: 0 });
+      }
+      // For amounts that are basically whole numbers, show fewer decimals
+      if (value >= 100) {
+        return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    }
+
+    function parseInput(str) {
+      if (!str) return NaN;
+      // Remove commas and whitespace
+      return parseFloat(str.replace(/,/g, '').trim());
+    }
+
+    function convert(amount, fromCode, toCode) {
+      if (!rates[fromCode] || !rates[toCode]) return NaN;
+      const usdAmount = amount / rates[fromCode];
+      return usdAmount * rates[toCode];
+    }
+
+    function updateAll(sourceCode, sourceValue) {
+      activeCode = sourceCode;
+      activeValue = sourceValue;
+
+      CURRENCIES.forEach(c => {
+        const input = document.getElementById(`input-${c.code}`);
+        const card = input.closest('.currency-card');
+
+        if (c.code === sourceCode) {
+          card.classList.add('active');
+        } else {
+          card.classList.remove('active');
+          if (isNaN(sourceValue) || sourceValue === 0) {
+            input.value = '';
+          } else {
+            const converted = convert(sourceValue, sourceCode, c.code);
+            input.value = formatNumber(converted, c.code);
+          }
+        }
+      });
+    }
+
+    function buildUI() {
+      const list = document.getElementById('currencyList');
+      list.innerHTML = '';
+
+      CURRENCIES.forEach(c => {
+        const card = document.createElement('div');
+        card.className = 'currency-card';
+        card.innerHTML = `
+          <div class="currency-flag">${c.flag}</div>
+          <div class="currency-info">
+            <div class="currency-code">${c.code}</div>
+            <div class="currency-name">${c.name}</div>
+          </div>
+          <div class="currency-input-wrap">
+            <input
+              id="input-${c.code}"
+              type="text"
+              inputmode="decimal"
+              placeholder="0"
+              autocomplete="off"
+            >
+            <div class="currency-symbol">${c.symbol}</div>
+          </div>
+        `;
+        list.appendChild(card);
+
+        const input = card.querySelector('input');
+
+        input.addEventListener('input', () => {
+          const val = parseInput(input.value);
+          updateAll(c.code, val);
+          // Keep the source input's raw text so user can type freely
+          input.value = input.value;
+        });
+
+        input.addEventListener('focus', () => {
+          card.classList.add('active');
+          // Select all text on focus for easy replacement
+          setTimeout(() => input.select(), 0);
+        });
+
+        input.addEventListener('blur', () => {
+          if (activeCode !== c.code) {
+            card.classList.remove('active');
+          }
+          // Format the source input on blur
+          if (activeCode === c.code && !isNaN(activeValue) && activeValue > 0) {
+            input.value = formatNumber(activeValue, c.code);
+          }
+        });
+      });
+    }
+
+    async function fetchRates() {
+      const info = document.getElementById('rateInfo');
+      const errorDiv = document.getElementById('error');
+      info.textContent = 'Updating...';
+
+      try {
+        const res = await fetch('https://open.er-api.com/v6/latest/USD');
+        if (!res.ok) throw new Error('API error');
+        const data = await res.json();
+
+        if (data.result === 'success' && data.rates) {
+          CURRENCIES.forEach(c => {
+            if (data.rates[c.code]) {
+              rates[c.code] = data.rates[c.code];
+            }
+          });
+
+          const date = new Date(data.time_last_update_utc);
+          const formatted = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          info.textContent = `Rates: ${formatted}`;
+          errorDiv.innerHTML = '';
+
+          // Cache rates
+          localStorage.setItem('cachedRates', JSON.stringify(rates));
+          localStorage.setItem('cachedRatesDate', info.textContent);
+
+          // Re-convert if there's an active value
+          if (activeCode && !isNaN(activeValue)) {
+            updateAll(activeCode, activeValue);
+          }
+        } else {
+          throw new Error('Bad response');
+        }
+      } catch (e) {
+        // Try loading cached rates
+        const cached = localStorage.getItem('cachedRates');
+        if (cached) {
+          rates = JSON.parse(cached);
+          const cachedDate = localStorage.getItem('cachedRatesDate') || 'cached';
+          info.textContent = cachedDate;
+          errorDiv.innerHTML = '';
+        } else {
+          info.textContent = 'Offline rates';
+          errorDiv.innerHTML = '<div class="error-banner">Using fallback rates. Tap "Offline rates" to retry.</div>';
+        }
+      }
+    }
+
+    // Init
+    buildUI();
+    fetchRates();
+  </script>
+</body>
+</html>
